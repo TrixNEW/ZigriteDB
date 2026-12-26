@@ -81,6 +81,11 @@ pub const Cache = struct {
         counts: [counts_len]u8 = @splat(0),
         touches: usize = 0,
 
+        fn deinit(self: *Shard, allocator: std.mem.Allocator) void {
+            for (self.slots.values()) |slot| allocator.free(slot.buffer);
+            self.slots.deinit(allocator);
+        }
+
         fn take(self: *Shard, index: usize) []u8 {
             const slot = self.slots.values()[index];
             self.used -= slot.buffer.len + entry_overhead;
@@ -120,11 +125,16 @@ pub const Cache = struct {
         return .{ .allocator = allocator, .shards = shards };
     }
 
-    pub fn deinit(self: *Cache) void {
+    /// Requires exclusive access, as when a world resets its batch IDs.
+    pub fn clear(self: *Cache) void {
         for (self.shards) |*shard| {
-            for (shard.slots.values()) |slot| self.allocator.free(slot.buffer);
-            shard.slots.deinit(self.allocator);
+            shard.deinit(self.allocator);
+            shard.* = .{ .capacity = shard.capacity };
         }
+    }
+
+    pub fn deinit(self: *Cache) void {
+        for (self.shards) |*shard| shard.deinit(self.allocator);
         self.allocator.free(self.shards);
         self.* = undefined;
     }

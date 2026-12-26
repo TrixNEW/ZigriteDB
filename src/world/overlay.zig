@@ -9,8 +9,6 @@ pub const OverlayWorld = struct {
     allocator: std.mem.Allocator,
     io: std.Io,
     base: *World,
-    parent: std.Io.Dir,
-    name: []const u8,
     options: world_module.Options,
     overlay: World,
 
@@ -25,22 +23,17 @@ pub const OverlayWorld = struct {
     const inline_len = 8192;
 
     pub fn open(allocator: std.mem.Allocator, io: std.Io, base: *World, parent: std.Io.Dir, name: []const u8, options: world_module.Options) !OverlayWorld {
+        if (name.len == 0 or std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..") or std.mem.findScalar(u8, name, '/') != null) return error.InvalidArgument;
+        parent.createDir(io, name, .default_dir) catch |err| if (err != error.PathAlreadyExists) return err;
+        const dir = try parent.openDir(io, name, .{ .follow_symlinks = false });
+        defer dir.close(io);
         return .{
             .allocator = allocator,
             .io = io,
             .base = base,
-            .parent = parent,
-            .name = name,
             .options = options,
-            .overlay = try openOverlay(allocator, io, parent, name, options),
+            .overlay = try World.open(allocator, io, dir, options),
         };
-    }
-
-    fn openOverlay(allocator: std.mem.Allocator, io: std.Io, parent: std.Io.Dir, name: []const u8, options: world_module.Options) !World {
-        parent.createDir(io, name, .default_dir) catch |err| if (err != error.PathAlreadyExists) return err;
-        const dir = try parent.openDir(io, name, .{ .follow_symlinks = false });
-        defer dir.close(io);
-        return World.open(allocator, io, dir, options);
     }
 
     pub fn close(self: *OverlayWorld) !void {
@@ -51,11 +44,22 @@ pub const OverlayWorld = struct {
         self.overlay.deinit();
     }
 
+    /// Requires exclusive access. Keep the original directory even if its name has been reused.
     pub fn reset(self: *OverlayWorld) !void {
-        self.overlay.close() catch {};
-        self.overlay.deinit();
-        try self.parent.deleteTree(self.io, self.name);
-        self.overlay = try openOverlay(self.allocator, self.io, self.parent, self.name, self.options);
+        if (self.overlay.closed) return error.Closed;
+        const dir = try self.overlay.directory.dir.openDir(self.io, ".", .{});
+        defer dir.close(self.io);
+        try self.overlay.close();
+        self.overlay = try World.open(self.allocator, self.io, dir, self.options);
+        errdefer self.overlay.deinit();
+        if (self.options.cache.bytes == 0) {
+            if (self.options.region.cache) |cache| cache.clear();
+        }
+        const regions = try self.overlay.regions(self.allocator);
+        defer self.allocator.free(regions);
+        var buffer: [40]u8 = undefined;
+        for (regions) |region| try dir.deleteTree(self.io, World.regionName(&buffer, region));
+        try self.overlay.directory.syncEntries();
     }
 
     pub fn lookup(self: *OverlayWorld, key: Key, output: []u8) !Lookup {

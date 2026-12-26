@@ -149,11 +149,14 @@ pub const World = struct {
     }
 
     pub fn warm(self: *World, key: Key) !void {
-        if (self.options.region.cache == null) return;
-        const size = (try self.valueSize(key)) orelse return;
+        if (self.options.cache.bytes == 0 and self.options.region.cache == null) return;
+        try key.validate();
+        const store = (try self.acquire(key.region(), false)) orelse return;
+        defer self.unpin(store);
+        const size = (try store.valueSize(key)) orelse return;
         const buffer = try self.allocator.alloc(u8, size);
         defer self.allocator.free(buffer);
-        _ = try self.get(key, buffer);
+        _ = try store.get(key, buffer);
     }
 
     pub fn getSized(self: *World, key: Key, output: []u8, required: *usize) !?[]const u8 {
@@ -231,15 +234,15 @@ pub const World = struct {
     }
 
     pub fn regions(self: *World, allocator: std.mem.Allocator) ![]Region {
-        {
+        const dir = blk: {
             try lock.lock(&self.mutex, self.io);
             defer self.mutex.unlock(self.io);
             if (self.closed or self.closing) return error.Closed;
-        }
+            break :blk try self.directory.dir.openDir(self.io, ".", .{ .iterate = true, .follow_symlinks = false });
+        };
+        defer dir.close(self.io);
         var list: std.ArrayListUnmanaged(Region) = .empty;
         errdefer list.deinit(allocator);
-        const dir = try self.directory.dir.openDir(self.io, ".", .{ .iterate = true, .follow_symlinks = false });
-        defer dir.close(self.io);
         var iterator = dir.iterate();
         while (try iterator.next(self.io)) |entry| {
             if (entry.kind != .directory) continue;
@@ -759,8 +762,8 @@ pub const World = struct {
             const cache = self.options.region.cache.?;
             cache.deinit();
             self.allocator.destroy(cache);
+            self.options.region.cache = null;
         }
-        self.options.region.cache = null;
         if (self.options.region.pool) |pool| {
             pool.deinit(self.allocator);
             self.allocator.destroy(pool);

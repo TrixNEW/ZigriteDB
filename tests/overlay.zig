@@ -7,6 +7,30 @@ const key = support.key;
 const put = support.put;
 const batch = support.batch;
 
+test "overlay reset stays on its opened directory and invalidates borrowed cache entries" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var base = try db.World.open(testing.allocator, io, tmp.dir, .{});
+    defer base.deinit();
+    var cache = try db.cache.Cache.init(testing.allocator, .{ .bytes = 4096, .shards = 1 });
+    defer cache.deinit();
+    var overlay = try db.OverlayWorld.open(testing.allocator, io, &base, tmp.dir, "arena", .{ .region = .{ .cache = &cache } });
+    defer overlay.deinit();
+    var output: [16]u8 = undefined;
+    try overlay.write(&.{put(0, "first")});
+    try testing.expectEqualStrings("first", (try overlay.get(key(0), &output)).?);
+    try tmp.dir.rename("arena", tmp.dir, "renamed", io);
+    try tmp.dir.createDir(io, "arena", .default_dir);
+    try tmp.dir.createDir(io, "arena/keep", .default_dir);
+    try overlay.reset();
+    try tmp.dir.access(io, "arena/keep", .{});
+    try testing.expectEqual(null, try overlay.get(key(0), &output));
+    try overlay.write(&.{put(0, "other")});
+    try testing.expectEqualStrings("other", (try overlay.get(key(0), &output)).?);
+    try overlay.close();
+    try testing.expectError(error.Closed, overlay.reset());
+}
+
 test "overlay reads fall through to the base, tombstones hide it and reset discards everything" {
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
