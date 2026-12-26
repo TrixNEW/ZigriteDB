@@ -16,6 +16,13 @@ test "world close leaves a caller-owned cache alive" {
     _ = try world.get(probe, &output);
     try world.close();
     try testing.expectEqualStrings("cached", cache.get(io, probe, 1, &output).?);
+
+    var other = testing.tmpDir(.{});
+    defer other.cleanup();
+    var next = try db.World.open(testing.allocator, io, other.dir, .{ .region = .{ .cache = &cache } });
+    defer next.deinit();
+    _ = try next.write(.{ .entries = &.{.put(probe, "second")} });
+    try testing.expectEqualStrings("second", (try next.get(probe, &output)).?);
 }
 
 const support = @import("support/region.zig");

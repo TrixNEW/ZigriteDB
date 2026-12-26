@@ -23,8 +23,7 @@ const maintenance = @import("maintenance.zig");
 pub const Options = struct {
     max_open_regions: usize = 64,
     region: store_module.Options = .{},
-    /// Configures a world-owned cache. With zero bytes, region.cache is borrowed
-    /// and must not be shared with other worlds.
+    /// With zero bytes, region.cache is cleared on open and borrowed exclusively until close.
     cache: cache_module.Options = .{},
 };
 
@@ -114,6 +113,8 @@ pub const World = struct {
             cache.* = try cache_module.Cache.init(allocator, options.cache);
             cache.stats = options.region.stats;
             result.options.region.cache = cache;
+        } else if (options.region.cache) |cache| {
+            cache.clear();
         }
         return result;
     }
@@ -466,11 +467,16 @@ pub const World = struct {
         self.startClosing();
         while (self.inUse()) self.waitUnused();
         self.stopCloser();
+        self.discardStores();
+        self.release();
+    }
+
+    fn discardStores(self: *World) void {
         for (self.slots[0..self.count]) |slot| {
             slot.opened.store.deinit();
             self.allocator.destroy(slot.opened);
         }
-        self.release();
+        self.count = 0;
     }
 
     fn acquire(self: *World, region: Region, create: bool) !?*Store {
@@ -779,3 +785,17 @@ pub const World = struct {
         self.changed.broadcast(self.io);
     }
 };
+
+/// Called with exclusive access. Keep the directory lock throughout the reset.
+pub fn resetOverlay(world: *World) !void {
+    try world.flush();
+    const regions = try world.regions(world.allocator);
+    defer world.allocator.free(regions);
+    world.discardStores();
+    world.positions.clearRetainingCapacity();
+    if (world.options.region.cache) |cache| cache.clear();
+    errdefer world.deinit();
+    var buffer: [40]u8 = undefined;
+    for (regions) |region| try world.directory.dir.deleteTree(world.io, World.regionName(&buffer, region));
+    try world.directory.syncEntries();
+}

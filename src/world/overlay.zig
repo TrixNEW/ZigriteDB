@@ -9,7 +9,6 @@ pub const OverlayWorld = struct {
     allocator: std.mem.Allocator,
     io: std.Io,
     base: *World,
-    options: world_module.Options,
     overlay: World,
 
     pub const Lookup = union(enum) {
@@ -24,6 +23,7 @@ pub const OverlayWorld = struct {
 
     pub fn open(allocator: std.mem.Allocator, io: std.Io, base: *World, parent: std.Io.Dir, name: []const u8, options: world_module.Options) !OverlayWorld {
         if (name.len == 0 or std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..") or std.mem.findScalar(u8, name, '/') != null) return error.InvalidArgument;
+        if (options.cache.bytes == 0 and options.region.cache != null and options.region.cache == base.options.region.cache) return error.InvalidArgument;
         parent.createDir(io, name, .default_dir) catch |err| if (err != error.PathAlreadyExists) return err;
         const dir = try parent.openDir(io, name, .{ .follow_symlinks = false });
         defer dir.close(io);
@@ -31,7 +31,6 @@ pub const OverlayWorld = struct {
             .allocator = allocator,
             .io = io,
             .base = base,
-            .options = options,
             .overlay = try World.open(allocator, io, dir, options),
         };
     }
@@ -46,20 +45,7 @@ pub const OverlayWorld = struct {
 
     /// Requires exclusive access. Keep the original directory even if its name has been reused.
     pub fn reset(self: *OverlayWorld) !void {
-        if (self.overlay.closed) return error.Closed;
-        const dir = try self.overlay.directory.dir.openDir(self.io, ".", .{});
-        defer dir.close(self.io);
-        try self.overlay.close();
-        self.overlay = try World.open(self.allocator, self.io, dir, self.options);
-        errdefer self.overlay.deinit();
-        if (self.options.cache.bytes == 0) {
-            if (self.options.region.cache) |cache| cache.clear();
-        }
-        const regions = try self.overlay.regions(self.allocator);
-        defer self.allocator.free(regions);
-        var buffer: [40]u8 = undefined;
-        for (regions) |region| try dir.deleteTree(self.io, World.regionName(&buffer, region));
-        try self.overlay.directory.syncEntries();
+        try world_module.resetOverlay(&self.overlay);
     }
 
     pub fn lookup(self: *OverlayWorld, key: Key, output: []u8) !Lookup {

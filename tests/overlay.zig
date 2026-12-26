@@ -10,11 +10,12 @@ const batch = support.batch;
 test "overlay reset stays on its opened directory and invalidates borrowed cache entries" {
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
-    var base = try db.World.open(testing.allocator, io, tmp.dir, .{});
+    var base = try db.World.open(testing.allocator, io, tmp.dir, .{ .cache = .{ .bytes = 4096, .shards = 1 } });
     defer base.deinit();
+    try testing.expectError(error.InvalidArgument, db.OverlayWorld.open(testing.allocator, io, &base, tmp.dir, "arena", .{ .region = .{ .cache = base.options.region.cache } }));
     var cache = try db.cache.Cache.init(testing.allocator, .{ .bytes = 4096, .shards = 1 });
     defer cache.deinit();
-    var overlay = try db.OverlayWorld.open(testing.allocator, io, &base, tmp.dir, "arena", .{ .region = .{ .cache = &cache } });
+    var overlay = try db.OverlayWorld.open(testing.allocator, io, &base, tmp.dir, "arena", .{ .max_open_regions = 1, .region = .{ .cache = &cache } });
     defer overlay.deinit();
     var output: [16]u8 = undefined;
     try overlay.write(&.{put(0, "first")});
@@ -27,6 +28,10 @@ test "overlay reset stays on its opened directory and invalidates borrowed cache
     try testing.expectEqual(null, try overlay.get(key(0), &output));
     try overlay.write(&.{put(0, "other")});
     try testing.expectEqualStrings("other", (try overlay.get(key(0), &output)).?);
+    try overlay.write(&.{put(32, "next region")});
+    try overlay.reset();
+    try testing.expectEqual(null, try overlay.get(key(0), &output));
+    try testing.expectEqual(null, try overlay.get(key(32), &output));
     try overlay.close();
     try testing.expectError(error.Closed, overlay.reset());
 }
@@ -54,8 +59,9 @@ test "overlay reads fall through to the base, tombstones hide it and reset disca
         invalid.subchunk_y = 1;
         try testing.expectError(error.InvalidSubchunkY, overlay.write(&.{.put(invalid, "bad")}));
         try testing.expectError(error.EmptyBatch, overlay.write(&.{}));
+        const original = overlay.overlay.options.region.batch_buffer_size;
         overlay.overlay.options.region.batch_buffer_size = 40;
-        defer overlay.overlay.options.region.batch_buffer_size = overlay.options.region.batch_buffer_size;
+        defer overlay.overlay.options.region.batch_buffer_size = original;
         try testing.expectError(error.BufferTooSmall, overlay.write(&.{put(0, "large")}));
     }
     var output: [16384]u8 = undefined;
