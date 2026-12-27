@@ -70,7 +70,8 @@ pub fn build(b: *std.Build) void {
     micro.addPassthruArgs();
     b.step("micro", "Run component micro-benchmarks").dependOn(&micro.step);
 
-    const unit_tests = b.addTest(.{ .root_module = module });
+    const filters: []const []const u8 = if (b.option([]const u8, "test-filter", "Run tests whose names contain this text")) |filter| &.{filter} else &.{};
+    const unit_tests = b.addTest(.{ .root_module = module, .filters = filters });
     const run_unit_tests = b.addRunArtifact(unit_tests);
 
     const integration_module = b.createModule(.{
@@ -79,7 +80,7 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .imports = &.{.{ .name = "zigritedb", .module = module }},
     });
-    const integration_tests = b.addTest(.{ .root_module = integration_module });
+    const integration_tests = b.addTest(.{ .root_module = integration_module, .filters = filters });
     const run_integration_tests = b.addRunArtifact(integration_tests);
 
     const fuzz_module = b.createModule(.{
@@ -94,5 +95,6 @@ pub fn build(b: *std.Build) void {
 
     const test_step = b.step("test", "Run tests");
     test_step.dependOn(&run_unit_tests.step);
+    b.step("unit-test", "Run unit tests").dependOn(&run_unit_tests.step);
     test_step.dependOn(&run_integration_tests.step);
 }
