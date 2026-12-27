@@ -115,6 +115,8 @@ Native C API benchmarks, not end-to-end server measurements. [Full results and m
 ## Tests
 
 ```sh
+zig build unit-test  # Unit tests only
+zig build unit-test -Dtest-filter="chunk keys"  # Match test names
 zig build test
 zig build test -Doptimize=ReleaseSafe
 zig build test -Doptimize=ReleaseFast
