@@ -35,6 +35,17 @@ jobs:
       - name: Run ReleaseFast tests
         run: zig build test -Doptimize=ReleaseFast
 
+  sanitizer-and-fuzz:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+
+      - name: Install Zig
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0
+
       - name: Run tests under ThreadSanitizer
         run: |
           zig test src/root.zig -fsanitize-thread
@@ -60,6 +71,23 @@ jobs:
           python3 tests/native/native_faults.py zig-out/lib/libzigritedb_native.so zig-out/bin/native_smoke
           python3 tests/native/native_workloads.py zig-out/lib/libzigritedb_native.so
 
+      - name: Build and test native API (ReleaseFast)
+        run: |
+          zig build native-test -Doptimize=ReleaseFast
+          python3 tests/native/native_faults.py zig-out/lib/libzigritedb_native.so zig-out/bin/native_smoke --concurrency-only
+          python3 tests/native/native_workloads.py zig-out/lib/libzigritedb_native.so
+
+  native-safe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+
+      - name: Install Zig
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0
+
       - name: Build and test native API (ReleaseSafe)
         run: |
           zig build native-test -Doptimize=ReleaseSafe
@@ -76,12 +104,6 @@ jobs:
           bash tests/bench/build.sh
           python3 tests/bench/smoke.py --binary "$HOME/.cache/zigritedb-pmmp-native/world" \
             --library zig-out/lib --library "$HOME/.cache/zigritedb-pmmp-native/build"
-
-      - name: Build and test native API (ReleaseFast)
-        run: |
-          zig build native-test -Doptimize=ReleaseFast
-          python3 tests/native/native_faults.py zig-out/lib/libzigritedb_native.so zig-out/bin/native_smoke --concurrency-only
-          python3 tests/native/native_workloads.py zig-out/lib/libzigritedb_native.so
 
   release-check:
     runs-on: ubuntu-latest
@@ -104,6 +126,18 @@ jobs:
           zig build native-test native-soak -Dcpu=x86_64_v2
           zig build -Dcpu=x86_64_v2
           python3 tests/native/release_check.py --leak-check --cycles 2 --ops 32
+
+  soak:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+
+      - name: Install Zig
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0
 
       - name: Run ReleaseFast model soak
         run: |
